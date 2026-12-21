@@ -339,11 +339,15 @@ const SURFACE = `
   } else if (m == ${MAT.GRASS}) {
     col = base * mix(vec3(1.0), grassTint(), smoothstep(0.02, 0.08, base.g - max(base.r, base.b))) * (0.88 + 0.2 * h); gRough = 1.0;
   } else if (m == ${MAT.WATER}) {
-    float r = sin(cell.x * 0.9 + uTime * 1.3) * sin(cell.z * 1.1 - uTime) * 0.5 + 0.5;
-    col = mix(vec3(0.012, 0.085, 0.15), vec3(0.03, 0.2, 0.26), r * r) * (0.94 + 0.12 * h); gRough = 0.04; gMetal = 0.3;
+    // ripples: two crossing wave trains with a slow drift, so no cell grid shows; the river's own colour (the orthophoto's
+    // water, sediment and algae, carried in the palette) tints the body, deep teal shows through where it is dark
+    float r = 0.5 + 0.25 * sin(dot(cell.xz, vec2(0.61, 0.79)) * 1.7 + uTime * 1.1 + h * 2.0) + 0.25 * sin(dot(cell.xz, vec2(-0.83, 0.55)) * 2.3 - uTime * 0.8);
+    vec3 river = base * vec3(0.5, 0.62, 0.56) + 0.01;
+    col = mix(vec3(0.012, 0.085, 0.15), vec3(0.03, 0.2, 0.26), r * r) * (0.98 + 0.05 * h);
+    col = mix(col, river * (0.8 + 0.4 * r), 0.3); gRough = 0.04; gMetal = 0.3;
     vec3 V = normalize(cameraPosition - vVox);
     float fres = 1.0 - clamp(dot(vN, V), 0.0, 1.0); fres *= fres; fres *= fres;
-    col = mix(col, uHorizon * 0.8, clamp(0.08 + 0.55 * fres, 0.0, 0.55));
+    col = mix(col, uHorizon * 0.8, clamp(0.12 + 0.75 * fres, 0.0, 0.65));
     if (vN.y > 0.5 && hash12(cell.xz * 0.37 + floor(uTime * 1.7 + h * 9.0)) < 0.006) col += vec3(0.35, 0.4, 0.38) * (1.0 - uNight) * (1.0 - uNight);
     if (uDrop > 0.0) { // low water: where the estimated bed is shallower than the drop, a sandbank
       float bed = texelFetch(uFlood, ivec2(cell.x, cell.z), 0).g * 25.5;
@@ -373,10 +377,6 @@ const SURFACE = `
         if (hash12(vec2(floor(u / 2.0) + cell.x * 0.17, floor(lvl / 4.0))) > 0.6) gEmissive = vec3(1.0, 0.85, 0.6) * 0.5 * uNight;
       }
     }
-  } else if (m == ${MAT.SIGNBAND}) {
-    col = base; gRough = 0.35; gMetal = 0.7;
-  } else if (m == ${MAT.SIGN}) {
-    col = base; gRough = 0.3; gMetal = 0.6;
   } else if (m == ${MAT.LOUVRE}) {
     // a band of horizontal louvre slats (De Krook's bronze sun shading): four slats a metre, half open, with the dark
     // glass line in the gaps, where the reading rooms' light shows at night
@@ -390,6 +390,10 @@ const SURFACE = `
       float lit = step(0.3, hash12(vec2(floor(u / 3.0) + wpos * 7.13, floor(cell.y / 4.0))));
       gEmissive = vec3(1.0, 0.82, 0.55) * 0.6 * gap * lit * uNight;
     }
+  } else if (m == ${MAT.SIGNBAND}) {
+    col = base; gRough = 0.35; gMetal = 0.7;
+  } else if (m == ${MAT.SIGN}) {
+    col = base; gRough = 0.3; gMetal = 0.6;
     gEmissive = base * (0.15 + 2.2 * uNight);
   } else if (m == ${MAT.JET}) {
     if (sin(uTime * 2.4 + h * 6.28) < -0.2 + lvl * 0.6) discard;
