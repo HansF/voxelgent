@@ -2,7 +2,7 @@
 
 **Live map:** [hansf.github.io/voxelgent](https://hansf.github.io/voxelgent/)
 
-This fork opens a 2 × 2 km voxel map of Ghent using Stad Gent's official 3D building and terrain data (via Fly Over Ghent), the municipal tree inventory and OpenStreetMap. See [GHENT.md](GHENT.md) for sources, preview instructions, rebuilding and limitations. The original Warsaw map is available with `?city=warsaw`.
+This fork opens a voxel map of Ghent inside the R4 ring (8 × 8 km; `?area=centre` for the 2 × 2 km centre) using Stad Gent's official 3D building and terrain data (via Fly Over Ghent), the municipal tree inventory and OpenStreetMap. See [GHENT.md](GHENT.md) for sources, preview instructions, rebuilding and limitations. The original Warsaw map is available with `?city=warsaw`.
 
 Bus and tram journeys animate from the public De Lijn timetable without an API key. Blue **≈** badges identify scheduled estimates; actual delays and cancellations are unknown. Live GPS is optional and requires a separate server and De Lijn key.
 

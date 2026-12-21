@@ -1,6 +1,6 @@
 # Ghent in voxels
 
-The default viewer now opens a 2 × 2 km map of central Ghent, built from actual municipal building and terrain geometry, the official DHMV II height model, the 3D GRB building footprints, a summer orthophoto and the city's tree inventory. It reuses the original voxel renderer, streamed tiles, orbit and walking controls, place search, sunlight and weather controls. Warsaw is available at `?city=warsaw`.
+The default viewer opens the whole R4 ring (8 × 8 km) of Ghent; `?area=centre` opens the 2 × 2 km historic centre. Both are built from actual municipal building and terrain geometry, the official DHMV II height model, the 3D GRB building footprints, a summer orthophoto and the city's tree inventory. It reuses the original voxel renderer, streamed tiles, orbit and walking controls, place search, sunlight and weather controls. Warsaw is available at `?city=warsaw`.
 
 ## Preview
 
@@ -48,7 +48,14 @@ The WCS downloads and the GRB footprint raster are cached under ignored `data/ra
 
 The builder rasterizes triangle elevations at 1 m cell centres, fills buildings below their roofs and exports the existing 1/2/4/8 m tile format. Terrain uses the STL where it exists (99.6 % of the region) and the official DTM in the gaps. DSM − DTM crowns replace schematic tree spheres wherever LiDAR has a crown; the remaining inventory trees keep the height-class sphere. Buildings are the GRB footprints with DHMV II roof heights (the STL only supplies buildings newer than the LiDAR); roofs, walls and ground take orthophoto colours. It writes a build report and separate terrain, building-region, foliage, search and camera data. A cached rebuild needs about a minute and roughly 2 GB of RAM.
 
-`GHENT_AREA=ring` builds the whole R4 ring (8 × 8 km) instead of the 2 km historic centre; both write to `web/public/ghent`. A copy of a centre build in `web/public/ghent-centre` is opened with `?area=centre`.
+`GHENT_AREA` picks the area and `GHENT_OUT` the output folder (default `web/public/ghent`, the default map):
+
+```sh
+GHENT_AREA=ring python3 scripts/build_ghent.py                                       # whole R4 ring -> web/public/ghent
+GHENT_AREA=centre GHENT_OUT=web/public/ghent-centre python3 scripts/build_ghent.py   # 2 km centre, ?area=centre
+```
+
+Rebuild both after a change that touches the palette (a new material or model, such as De Krook): the palette lives in `meta.json` and every tile stores palette ids, so a folder's `meta.json` and tiles must always come from the same build.
 
 How the look is made:
 
@@ -105,9 +112,18 @@ For production, run `pnpm build` then `pnpm start` from `web` (Node 22.12+). Thi
 
 References: [De Lijn developer portal](https://portal.delijn.be/apis), [GTFS Realtime reference](https://gtfs.org/documentation/realtime/reference/) and [freshness best practices](https://gtfs.org/documentation/realtime/realtime-best-practices/).
 
+## Publishing
+
+Every push to `main` deploys `web/` to [hansf.github.io/voxelgent](https://hansf.github.io/voxelgent/) with `.github/workflows/pages.yml` (about 1–5 minutes; `gh run list --workflow pages.yml` shows it). `gh workflow run pages.yml` redeploys by hand.
+
+- This repository is a GitHub fork, and GitHub keeps a fork's workflows off until they are confirmed once on the Actions tab ("I understand my workflows, go ahead and enable them"). Until 2026-12-22 that was not done, so pushes never deployed and only manual runs did. If a fork or a new copy of the repo stops deploying on push, check that banner first.
+- The build passes the commit as `VITE_BUILD`, and `dataUrl` (`web/src/location.ts`) appends `?v=<commit>` to every map-data request. Pages caches files for 10 minutes and the tile workers' fetches ignore a hard refresh, so without the tag a browser could mix a new `meta.json` (palette) with tiles cached from the previous deploy: wrong colours everywhere and old buildings. Local dev builds have no `VITE_BUILD` and send no tag.
+- `web/public` holds both map folders (about 320 MB); the Pages limit is 1 GB.
+- [voxel-talk-kit](https://github.com/HansF/voxel-talk-kit) is derived from the ring map: after a ring rebuild, re-bake its `app/media/city.bin.gz` with its `tools/bake_city.py` (4 m heightfield, so overhangs such as De Krook's cantilevers flatten).
+
 ## Limits of this edition
 
-- Building geometry comes from the current STL, which is newer than its 2013 filename: it contains post-2017 buildings such as De Krook that are missing from both DHMV II and the 2016 GRB. Where the sources disagree, the STL wins. Buildings added after the STL are absent.
+- Building geometry comes from the current STL, which is newer than its 2013 filename: it contains post-2017 buildings that are missing from both DHMV II and the 2016 GRB (De Krook itself now comes from its own 3D model, see Sources). Where the sources disagree, the STL wins. Buildings added after the STL are absent.
 - The 3D GRB KML is a flat-roofed 2016 block model, so it is used only as a footprint mask; roof heights come from DHMV II.
 - Ground and post-2016 roofs use the 2021 summer orthophoto. That mosaic is unusually low-saturation; parks are re-tinted while keeping its texture. Facades are a darkened ortho tone, not street-level imagery.
 - Terrain uses the STL where it exists (99.6 % of the map) and the DHMV II DTM in the gaps. Roof shapes and terrain elevations come from the real model. Vertical column filling approximates tunnels, arches and overhangs; thin details smaller than a voxel can disappear.
