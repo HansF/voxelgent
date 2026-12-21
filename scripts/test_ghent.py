@@ -13,6 +13,7 @@ import build_ghent
 import ghent_canopy
 import ghent_castle
 import ghent_grb
+import ghent_krook
 import vlaanderen
 from delijn_routes import extract_routes
 from ghent_georeference import basis, make_georeference
@@ -21,6 +22,19 @@ from ghent_trees import height_range, normalize
 
 
 class GhentDataTests(unittest.TestCase):
+    def test_krook_sampling_covers_a_long_thin_slat_and_keeps_its_area(self):
+        slat = np.array([[[0, 0, 0], [40, 0, 0], [0, 0.1, 0]]], float)  # 40 m long, 10 cm wide
+        points, weights = ghent_krook.sample(slat)
+        self.assertAlmostEqual(weights.sum(), 2.0, places=6)
+        self.assertLess(len(points), 1000)
+        self.assertEqual(len(np.unique(np.floor(points[:, 0]))), 41)  # every metre along it is hit
+
+    def test_krook_parts_classify_by_node_and_material(self):
+        self.assertEqual(ghent_krook.classify("+2 | Zonwering", "Koker"), "louvre")
+        self.assertEqual(ghent_krook.classify("+2 | Glasgevel", "Staal"), "glass")
+        self.assertEqual(ghent_krook.classify("+5 | Dakopbouw", "Dak"), "roof")
+        self.assertIsNone(ghent_krook.classify("+1 | Inrichting", "Hout"))
+
     def test_schedule_times_and_ordered_stops_around_a_loop(self):
         self.assertEqual(seconds("25:10:05"), 90605)
         self.assertIsNone(seconds(""))

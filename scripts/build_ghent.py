@@ -40,13 +40,14 @@ import ghent_bridges
 import ghent_canopy
 import ghent_castle
 import ghent_grb
+import ghent_krook
 import tiles
 import vlaanderen
 from ghent_georeference import make_georeference
 
 from ghent_area import D, NORTH, RAW, ROOT, W, WEST
 
-OUT = ROOT / "web/public/ghent"
+OUT = Path(os.environ["GHENT_OUT"]) if os.environ.get("GHENT_OUT") else ROOT / "web/public/ghent"
 CHUNK, HALO = 1024, 16  # voxel volumes are built 1 km at a time (a whole level-8 tile node) plus a halo
 AREA = box(0, 0, W, D)
 PROJECT = Transformer.from_crs(4326, 31370, always_xy=True)
@@ -375,6 +376,39 @@ def main():
         top = np.where(buildings, np.ceil(roof - base), g).astype(np.uint16)
         note("gravensteen:", int(castle_cells.sum()), "building cells, roof up to", round(float(np.nanmax(castle_roof)), 1), "m")
 
+    # De Krook has a 3D model: stacked, cantilevered floors that columns cannot hold.  Its voxels are stamped into the
+    # volume after the columns; the city's block (the STL roof, and anything else on its plot) goes.
+    krook = ghent_krook.voxels(WEST, NORTH, base)
+    krook_zone = krook_cells = None
+    if krook is not None:
+        kz, ky, kx, kc = krook
+        inside = (ky >= 0) & (ky < D) & (kx >= 0) & (kx < W)
+        kz, ky, kx, kc = kz[inside], ky[inside], kx[inside], kc[inside]
+        if len(kz):
+            krook_zone = ghent_krook.zone(kz, ky, kx, D, W)
+            near = ndimage.binary_dilation(krook_zone, iterations=3)
+            blocks_, _ = ndimage.label(buildings)
+            hit = np.unique(blocks_[krook_zone & stl_new])
+            gone = (near & buildings) | (np.isin(blocks_, hit[hit > 0]) & stl_new)
+            buildings &= ~gone
+            roof = np.where(gone, np.nan, roof)
+            top = np.where(buildings, np.ceil(roof - base), g).astype(np.uint16)
+            krook_top = np.zeros((D, W), np.int32)
+            np.maximum.at(krook_top, (ky, kx), kz + 1)
+            krook_cells = krook_top > g
+            ztop = int(krook_top.max())
+            low = np.full((D, W), 10 ** 6, np.int32)
+            np.minimum.at(low, (ky, kx), kz)
+            buried = krook_zone & (low < 10 ** 6) & (g.astype(np.int32) > low + 1)
+            note("krook ground: median", round(float(np.median(g[krook_zone])) + base, 1), "m TAW in its zone;",
+                 int(buried.sum()), "cells where the ground rises over the model's lowest part")
+            del low, buried
+            note("krook:", len(kz), "voxels,", int(krook_cells.sum()), "cells, top", round(ztop + base, 1), "m TAW;",
+                 int(gone.sum()), "map building cells replaced")
+            del blocks_, near, gone
+        else:
+            krook = None
+
     # LiDAR roofs are rough at 1 m.  A 3 x 3 median inside each roof keeps pitches (a median of a ramp is the ramp) but
     # drops the speckle; it stays off roof edges, and off anything it would move by more than 2.5 m (spires, chimneys).
     inner = buildings & (ndimage.uniform_filter(buildings.astype(np.float32), 3) > 0.99)
@@ -411,7 +445,7 @@ def main():
             kind = tags.get("tourism") or tags.get("historic") or tags.get("amenity") or highway or "place"
             places.append([name, kind, round(p.x, 1), round(p.y, 1), 40, tags.get("name:en", "")])
             if polygon and (tags.get("historic") == "castle" or tags.get("building") in ("church", "cathedral")
-                            or any(s in name.lower() for s in ("belfort", "gravensteen", "sint-baafs", "sint-niklaas", "vrijdagmarkt", "graslei"))):
+                            or any(s in name.lower() for s in ("belfort", "gravensteen", "sint-baafs", "sint-niklaas", "vrijdagmarkt", "graslei", "krook"))):
                 label_candidates.append((name, kind, p.x, p.y, tags))
     paint(surface, green)
     paint(surface, water)
@@ -423,6 +457,14 @@ def main():
     note("bridges")
     bridges = ghent_bridges.load(ghent_area.OSM_BRIDGES, WEST, NORTH, W, D)
     deck, bridge_zone = ghent_bridges.build(bridges, dsm, ground)
+    krook_pillars = krook_racks = None
+    if krook is not None:  # the Krook's raised square, its bike park and its two footbridges (newer than the LiDAR)
+        kdeck, krook_pillars, krook_racks = ghent_krook.site(WEST, NORTH, D, W, ground, ghent_area.OSM, ghent_area.OSM_BRIDGES)
+        kd = np.isfinite(kdeck)
+        deck = np.where(kd, kdeck, deck)
+        bridge_zone |= kd
+        note("krook site:", int(kd.sum()), "deck cells,", int(krook_pillars.sum()), "columns,", int(krook_racks.sum()), "rack cells")
+        del kdeck, kd
     deck_cells = np.isfinite(deck)
     removed = buildings & bridge_zone & ~deck_cells
     buildings &= ~(bridge_zone | deck_cells)
@@ -434,6 +476,8 @@ def main():
         n_deck = np.roll(deck_cells, (dy, dx), (0, 1))
         n_ground = np.roll(ground, (dy, dx), (0, 1))
         lower |= ~n_deck & (n_ground < np.where(deck_cells, deck, 0) - 1.0)
+    if krook_zone is not None:  # no railing where the square meets the library
+        lower &= ~ndimage.binary_dilation(krook_zone, iterations=1)
     parapet = deck_cells & lower
     note("bridges:", len(bridges), "found,", int(deck_cells.sum()), "deck cells,", int(removed.sum()), "solid cells removed")
 
@@ -445,6 +489,9 @@ def main():
         nbld += ncastle
     else:
         bld_id, nbld = ndimage.label(buildings)
+    if krook_cells is not None:  # the Krook is not in `buildings` (it has no columns), but it is a building in the zones
+        nbld += 1
+        bld_id[krook_cells] = nbld
     # Facades and roofs go by house: the GRB footprint where there is one, else the connected building (newer STL
     # buildings, the castle).  Whole terraced blocks are one connected region, and must not share one facade.
     gap = footprint == 0  # cells the mask's closing filled in: take the nearest footprint within 3 m
@@ -508,7 +555,8 @@ def main():
                               np.full(count, 12, np.uint8),
                               wall_mat,
                               np.zeros(ndeck * 2 + npar, np.uint8)])
-    palette, ids = palette_ids(rgb_all, mat_all, PALETTE)
+    krook_base = len(PALETTE)
+    palette, ids = palette_ids(rgb_all, mat_all, PALETTE + ghent_krook.palette_entries())
     ground_ids = ids[:D * W].reshape(D, W)
     roof_ids = np.zeros((D, W), np.uint16)
     wall_ids = np.zeros((D, W), np.uint16)
@@ -542,11 +590,13 @@ def main():
             canopy[r0:r1, c0:c1] = part[r0 - a0:r1 - a0, c0 - b0:c1 - b0]
     if castle_zone is not None:
         canopy &= ~castle_zone
+    if krook_zone is not None:
+        canopy &= ~ndimage.binary_dilation(krook_zone, iterations=2)
     canopy &= ~(deck_cells | bridge_zone)
     canopy = ndimage.binary_opening(canopy)  # 1-cell slivers along roofs and walls would stand as green pillars
     components = int(ndimage.label(canopy)[1])
     canopy_peak = int(np.ceil(float(dsm[canopy].max()) - base)) if canopy.any() else 0
-    H = max(128, int(top.max()) + 8, canopy_peak + 2, int(deck_top.max()) + 3)
+    H = max(128, int(top.max()) + 8, canopy_peak + 2, int(deck_top.max()) + 3, (ztop + 3) if krook is not None else 0)
     note("ground coverage", coverage, "dtm fill", dtm_fill, "datum", base, "volume", (H, D, W))
 
     note("trees")
@@ -558,7 +608,7 @@ def main():
         if not (0 <= x < W and 0 <= y < D):
             tree_skips["outside"] += 1
             continue
-        if buildings[y, x]:
+        if buildings[y, x] or (krook_zone is not None and krook_zone[y, x]):
             tree_skips["building"] += 1
             continue
         y0, y1, x0, x1 = max(0, y - 4), min(D, y + 5), max(0, x - 4), min(W, x + 5)
@@ -606,6 +656,18 @@ def main():
                 vol[z, lower_] = lows[lower_]
                 rail = dpar & (z == dk)
                 vol[z, rail] = pars[rail]
+        if krook_pillars is not None:
+            kp, kr = krook_pillars[sub], krook_racks[sub]
+            for z in range(int(gw.min()), int(dk.max()) if dk.any() else 0):
+                col = kp & (z >= gw) & (z < dk.astype(np.int32) - 2)
+                vol[z, col] = krook_base + ghent_krook.NAMES.index("slab")
+            rack = kr & (gw < H)
+            ry, rx = np.nonzero(rack)
+            vol[gw[ry, rx].astype(np.int32), ry, rx] = krook_base + ghent_krook.NAMES.index("steel")
+        if krook is not None:
+            sel = (ky >= r0) & (ky < r1) & (kx >= c0) & (kx < c1) & (kz < H)
+            if sel.any():
+                vol[kz[sel], ky[sel] - r0, kx[sel] - c0] = krook_base + kc[sel]
         cw = canopy[sub]
         if cw.any():
             ctop = np.where(cw, np.clip(np.ceil(dsm[sub] - base), 0, 65000), 0).astype(np.int32)
@@ -654,7 +716,8 @@ def main():
             continue
         seen.add(name)
         c, r = int(x), int(y)
-        z = int(top[max(0, r - 20):min(D, r + 21), max(0, c - 20):min(W, c + 21)].max())
+        window = (slice(max(0, r - 20), min(D, r + 21)), slice(max(0, c - 20), min(W, c + 21)))
+        z = int(top[window].max()) if krook is None else int(max(top[window].max(), krook_top[window].max()))
         labels.append(dict(name=name, kind=kind, x=round(x), y=round(y), z=z, g=int(g[r, c]), R=45,
                            en=tags.get("name:en", ""), site=tags.get("website", ""), far=2500))
         views[f"place{len(views)}"] = dict(label=name, pos=[round(x - 180), z + 140, round(y + 260)], target=[round(x), z * 0.45, round(y)])
@@ -682,7 +745,8 @@ def main():
                                      "elevation": "DHMV II DSM/DTM 1 m, Digitaal Vlaanderen WCS, 2013-2015",
                                      "building_footprints": "3D GRB LOD1 KML footprints, used only as a 2-D building mask",
                                      "orthophoto": "Summer orthophoto mosaic 2021 (OMZ RGB), Digitaal Vlaanderen",
-                                     "gravensteen": ghent_castle.CREDIT + ", https://www.thingiverse.com/thing:4187726"}))
+                                     "gravensteen": ghent_castle.CREDIT + ", https://www.thingiverse.com/thing:4187726",
+                                     "krook": ghent_krook.CREDIT}))
     dump("places.json", {"places": list({p[0]: p for p in places}.values())})
     dump("traffic.json", {"roads": [], "peds": [], "ctrls": [], "trams": [], "trains": []})
     dump("build-report.json", {
@@ -695,7 +759,7 @@ def main():
         "limitations": [
             "DHMV II is the 2013-2015 LiDAR; a 2013-15 crown that has since been cut is still drawn, and trees planted after 2021 only have a schematic crown.",
             "3D GRB LOD1 is used only as a 2-D footprint mask; its flat-roof heights and legend colours are ignored. Roof heights come from the DHMV II DSM.",
-            "Buildings newer than the 2013-2016 data (e.g. De Krook) fall back to the STL roof.",
+            "Buildings newer than the 2013-2016 data fall back to the STL roof; De Krook is a 3D model reconstructed from its published plans, voxelized at 1 m (louvres, glass and slabs merge at that size).",
             "Vertical fill below roofs approximates overhangs and tunnels.",
             "Ground and roofs use the 2021 summer orthophoto (one tone per GRB house); facades are a modelled material per house (brick, stone, plaster or modern), not street-level imagery.",
         ]})

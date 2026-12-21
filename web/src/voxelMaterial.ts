@@ -5,7 +5,7 @@ import { dataTexture } from './util';
 
 // material ids, as in scripts/voxelize.py
 export const MAT = { SOLID: 0, WALL: 1, GLASS: 2, LEAF: 3, WATER: 4, LAMP: 5, METAL: 6, PKIN: 7, GRASS: 8, MARK: 9, SOIL: 10, CAR: 11,
-  ROOF: 12, CONCRETE: 13, CLOCK: 14, BRONZE: 15, SIGN: 16, JET: 17, SIGNBAND: 18, RIBBON: 19, CLASSIC: 20, WINDOW: 21, TENEMENT: 22, STONE: 23, BRICK: 24 } as const;
+  ROOF: 12, CONCRETE: 13, CLOCK: 14, BRONZE: 15, SIGN: 16, JET: 17, SIGNBAND: 18, RIBBON: 19, CLASSIC: 20, WINDOW: 21, TENEMENT: 22, STONE: 23, BRICK: 24, LOUVRE: 25 } as const;
 
 type U<T> = { value: T };
 export interface VoxelUniforms {
@@ -377,6 +377,19 @@ const SURFACE = `
     col = base; gRough = 0.35; gMetal = 0.7;
   } else if (m == ${MAT.SIGN}) {
     col = base; gRough = 0.3; gMetal = 0.6;
+  } else if (m == ${MAT.LOUVRE}) {
+    // a band of horizontal louvre slats (De Krook's bronze sun shading): four slats a metre, half open, with the dark
+    // glass line in the gaps, where the reading rooms' light shows at night
+    gRough = 0.42; gMetal = 0.55; col = base * (0.94 + 0.08 * h);
+    if (vert) {
+      float slat = fract(vVox.y * 4.0);
+      float gap = smoothstep(0.42, 0.5, slat) * (1.0 - smoothstep(0.92, 1.0, slat));
+      // the glass line behind shows through the gaps: dark, with a little sky in it
+      col = mix(col, vec3(0.03, 0.04, 0.05) + uHorizon * 0.06, 0.9 * gap);
+      gRough = mix(gRough, 0.1, gap);
+      float lit = step(0.3, hash12(vec2(floor(u / 3.0) + wpos * 7.13, floor(cell.y / 4.0))));
+      gEmissive = vec3(1.0, 0.82, 0.55) * 0.6 * gap * lit * uNight;
+    }
     gEmissive = base * (0.15 + 2.2 * uNight);
   } else if (m == ${MAT.JET}) {
     if (sin(uTime * 2.4 + h * 6.28) < -0.2 + lvl * 0.6) discard;
